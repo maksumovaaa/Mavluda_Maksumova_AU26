@@ -1,0 +1,104 @@
+SQL DCL HW - Task 4: Questions and answers
+Mavluda Maksumova
+
+====================================================
+1. How can one restrict access to certain columns of a table?
+====================================================
+Answer:
+Two simple ways:
+a) Column-level GRANT: give SELECT only on chosen columns.
+b) A VIEW that shows only some columns, and give access to the view
+   instead of the table.
+
+Example (dvd_rental): the customer table has email and address_id. A
+support worker only needs the name, not the email.
+
+  GRANT SELECT (customer_id, first_name, last_name) ON customer TO support_role;
+
+  SET ROLE support_role;
+  SELECT first_name, last_name FROM customer;   -- works
+  SELECT email FROM customer;                   -- ERROR: permission denied for table customer
+
+View version:
+  CREATE VIEW customer_public AS
+  SELECT customer_id, first_name, last_name FROM customer;
+  GRANT SELECT ON customer_public TO support_role;
+
+Real scenario: in a bank or online shop, call-center staff see a client's
+name but not the card number or the home address.
+
+====================================================
+2. Identification vs authentication
+====================================================
+Answer:
+- Identification = saying WHO you are (giving a username).
+- Authentication = PROVING it (password, certificate, etc.).
+Identification is the claim, authentication is the proof.
+
+Example (dvd_rental): when I connect as "client_mary_smith", that is
+identification. When PostgreSQL asks for her password and checks it, that
+is authentication.
+
+  psql -U client_mary_smith -d dvdrental     <- identification
+  Password: ******                            <- authentication
+
+Real scenario: at a company's door you tell the guard your name
+(identification) and then show your ID card (authentication).
+Another example: in an app, you type your email (identification) and
+then your password or SMS code (authentication).
+
+====================================================
+3. Recommended authentication protocols for PostgreSQL
+====================================================
+Answer:
+- scram-sha-256 - the best password method today. It does not send the
+  password in plain text and is safer than md5. (Recommended default.)
+- Certificate authentication (cert) - SSL client certificates, no password.
+- GSSAPI / Kerberos (and SSPI on Windows) - single sign-on in companies.
+- LDAP - password checked on the company directory server.
+Avoid: "trust" (no password at all), "password" (plain text), and md5
+(old and weak). Always use SSL/TLS with them.
+
+Example (dvd_rental), in pg_hba.conf:
+  hostssl  dvdrental  rentaluser          10.0.0.0/24  scram-sha-256
+  hostssl  dvdrental  client_mary_smith   10.0.0.0/24  scram-sha-256
+
+And in SQL:
+  SET password_encryption = 'scram-sha-256';
+  ALTER ROLE rentaluser PASSWORD 'new_strong_password';
+
+Real scenario: a company with Active Directory uses Kerberos so that
+employees log in to the database with their Windows account and do not
+need a separate DB password.
+
+====================================================
+4. Proxy authentication in PostgreSQL
+====================================================
+Answer:
+Proxy authentication means: one trusted account (the proxy or
+application user) logs in to the database, and then it acts on behalf of
+the real end user. PostgreSQL has no special "proxy auth" command like
+Oracle, but it can be done with:
+- SET ROLE / SET SESSION AUTHORIZATION - switch to the user's role after
+  login,
+- a connection pooler like pgbouncer (auth_user), or
+- user name maps in pg_ident.conf.
+
+Why it makes role-based access easier:
+- We do not need to create a login and password for every person.
+- We keep a few group roles (for example "rental", "client_*") with the
+  needed privileges, and the app just switches to the right role.
+- When a person changes position, we change role membership in one place.
+- RLS policies still work, because they see current_user as the role we
+  switched to.
+
+Example (dvd_rental): the web app connects as "app_proxy" (LOGIN, member
+of rental and client_mary_smith) and after Mary logs in on the website:
+
+  SET ROLE client_mary_smith;
+  SELECT * FROM rental;     -- the RLS policy shows only Mary's rentals
+  RESET ROLE;
+
+Real scenario: a web application with 10,000 users. It uses a connection
+pool with one DB account, then switches the role per request, so every
+customer sees only their own data, and the DB does not need 10,000 logins.

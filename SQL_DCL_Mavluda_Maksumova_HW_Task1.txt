@@ -1,0 +1,179 @@
+SQL DCL HW - Task 1: Security check of the dvdrental database
+Mavluda Maksumova
+
+Tool: DBeaver, connected to the "dvdrental" database as a superuser.
+I used one query that collects all the information in one table
+(columns: section, info). The output below is copied from my DBeaver result.
+Some long lines were cut off on the screen; I marked them with "...".
+
+====================================================
+SQL query used
+====================================================
+SELECT '1 roles' AS section,
+       rolname || ' | super=' || rolsuper || ' | login=' || rolcanlogin || ' | connlimit=' || rolconnlimit AS info
+FROM pg_roles WHERE rolname NOT LIKE 'pg\_%'
+UNION ALL
+SELECT '1b memberships', r.rolname || ' <- ' || m.rolname
+FROM pg_auth_members am
+JOIN pg_roles r ON r.oid = am.roleid
+JOIN pg_roles m ON m.oid = am.member
+UNION ALL
+SELECT '2 table grants', grantee || ' | ' || table_name || ' | ' || string_agg(privilege_type, ',')
+FROM information_schema.role_table_grants
+WHERE table_schema = 'public'
+GROUP BY grantee, table_name
+UNION ALL
+SELECT '2b owners', tableowner || ' owns ' || count(*) || ' tables'
+FROM pg_tables WHERE schemaname = 'public' GROUP BY tableowner
+UNION ALL
+SELECT '2c schema acl', nspname || ' | ' || coalesce(nspacl::text, 'null')
+FROM pg_namespace WHERE nspname = 'public'
+UNION ALL
+SELECT '2d database acl', datname || ' | connlimit=' || datconnlimit || ' | acl=' || coalesce(datacl::text, 'null')
+FROM pg_database WHERE datname = current_database()
+UNION ALL
+SELECT '3 rls policies', 'count = ' || count(*) FROM pg_policies
+UNION ALL
+SELECT '3b rls enabled', 'tables with RLS on = ' || count(*)
+FROM pg_class
+WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r','p') AND relrowsecurity
+UNION ALL
+SELECT '4 settings', name || ' = ' || setting
+FROM pg_settings WHERE name IN ('password_encryption','ssl','max_connections')
+UNION ALL
+SELECT '4b pg_hba', type || ' | ' || coalesce(database::text,'') || ' | ' || coalesce(user_name::text,'') || ' | ' || coalesce(address,'') || ' | ' || auth_method
+FROM pg_hba_file_rules;
+
+Result: 52 rows fetched.
+
+====================================================
+Output
+====================================================
+--- 1. Roles / users ---
+1 roles          | postgres | super=true | login=true | connlimit=-...
+1 roles          | mavludamaksumova | super=true | login=true | ...
+1 roles          | rentaluser | super=false | login=true | connlimit...
+
+--- 1b. Role memberships (only built-in roles) ---
+1b memberships   | pg_read_all_settings <- pg_monitor
+1b memberships   | pg_read_all_stats <- pg_monitor
+1b memberships   | pg_stat_scan_tables <- pg_monitor
+
+--- 2. Table privileges (grantee | table | privileges) ---
+2 table grants   | mavludamaksumova | sales_revenue_by_categ... | ...
+2 table grants   | mavludamaksumova | table_to_delete | SELECT...
+2 table grants   | mavludamaksumova | table_to_delete_space | ...
+2 table grants   | postgres | actor | TRIGGER,INSERT,SELECT,UP...
+2 table grants   | postgres | actor_info | TRIGGER,REFERENCES,...
+2 table grants   | postgres | address | SELECT,INSERT,UPDATE,D...
+2 table grants   | postgres | category | INSERT,SELECT,UPDATE,...
+2 table grants   | postgres | city | INSERT,SELECT,UPDATE,DELE...
+2 table grants   | postgres | country | INSERT,SELECT,UPDATE,D...
+2 table grants   | postgres | customer | REFERENCES,INSERT,SE...
+2 table grants   | postgres | customer_list | INSERT,SELECT,UPD...
+2 table grants   | postgres | film | INSERT,TRIGGER,REFERENCES...
+2 table grants   | postgres | film_actor | SELECT,INSERT,TRIGGE...
+2 table grants   | postgres | film_category | INSERT,TRIGGER,SE...
+2 table grants   | postgres | film_list | TRIGGER,INSERT,SELECT,...
+2 table grants   | postgres | inventory | INSERT,TRIGGER,SELECT...
+2 table grants   | postgres | language | SELECT,INSERT,REFEREN...
+2 table grants   | postgres | nicer_but_slower_film_list | TRIGGE...
+2 table grants   | postgres | payment | UPDATE,INSERT,SELECT,...
+2 table grants   | postgres | payment_p2017_01 | DELETE,REFER...
+2 table grants   | postgres | payment_p2017_02 | SELECT,INSER...
+2 table grants   | postgres | payment_p2017_03 | UPDATE,TRIG...
+2 table grants   | postgres | payment_p2017_04 | INSERT,SELEC...
+2 table grants   | postgres | payment_p2017_05 | TRIGGER,INSE...
+2 table grants   | postgres | payment_p2017_06 | TRUNCATE,TR...
+2 table grants   | postgres | rental | SELECT,TRIGGER,REFERENC...
+2 table grants   | postgres | sales_by_film_category | TRIGGER,...
+2 table grants   | postgres | sales_by_store | SELECT,INSERT,TR...
+2 table grants   | postgres | staff | TRIGGER,REFERENCES,TRUN...
+2 table grants   | postgres | staff_list | UPDATE,INSERT,TRIGGER...
+2 table grants   | postgres | store | SELECT,INSERT,TRIGGER,REFERENCES,TRUNCATE,DELETE,UPDATE
+
+--- 2b. Table owners ---
+2b owners        | mavludamaksumova owns 1 tables
+2b owners        | postgres owns 21 tables
+
+--- 2c / 2d. Schema and database ACL ---
+2c schema acl    | public | {pg_database_owner=UC/pg_databas...
+2d database acl  | dvdrental | connlimit=-1 | acl=null
+
+--- 3. Row-level security ---
+3 rls policies   | count = 0
+3b rls enabled   | tables with RLS on = 0
+
+--- 4. Settings and authentication (pg_hba.conf) ---
+4 settings       | max_connections = 100
+4 settings       | password_encryption = scram-sha-256
+4 settings       | ssl = off
+4b pg_hba        | local | {all} | {all} |  | trust
+4b pg_hba        | host  | {all} | {all} | 127.0.0.1 | trust
+4b pg_hba        | host  | {all} | {all} | ::1 | trust
+4b pg_hba        | local | {replication} | {all} |  | trust
+4b pg_hba        | host  | {replication} | {all} | 127.0.0.1 | trust
+4b pg_hba        | host  | {replication} | {all} | ::1 | trust
+
+====================================================
+What I found (simple summary)
+====================================================
+1. Users and roles
+   - 3 login roles: postgres (superuser), mavludamaksumova (superuser)
+     and rentaluser (normal user, super=false).
+   - There are no group roles (only built-in pg_monitor memberships).
+   - rentaluser has NO privileges on any table (it is not in the table
+     grants list), so at this moment it can only log in.
+
+2. Table privileges
+   - The 21 tables of the dvdrental schema are owned by postgres, and the
+     privileges listed belong only to postgres (the owner).
+   - mavludamaksumova owns 1 table and has privileges on 3 extra objects
+     (sales_revenue_by_categ..., table_to_delete, table_to_delete_space)
+     that I created earlier for practice.
+   - The database ACL is null, which means default privileges: by default
+     the special role PUBLIC can CONNECT to the database.
+
+3. Row-level security
+   - 0 policies and 0 tables with RLS enabled. Anyone who can SELECT from a
+     table sees all rows.
+
+4. Database settings
+   - Connection limit: -1 (unlimited) for the database. max_connections = 100.
+   - password_encryption = scram-sha-256 (good).
+   - ssl = off (connections are not encrypted).
+   - pg_hba.conf: ALL 6 rules use "trust", so no password is checked for
+     local and localhost connections.
+
+====================================================
+Is it sufficient or risky?
+====================================================
+It is RISKY (not sufficient). Reasons:
+- pg_hba.conf uses "trust" for everything: anybody who can connect from
+  the local machine can log in as ANY user, even as postgres, without a
+  password. The password hashing (scram-sha-256) is useless because the
+  password is never asked.
+- SSL is off, so data and passwords could be read on the network.
+- Two superuser accounts. A normal work account should not be a superuser.
+  A superuser ignores all permissions and (later) all RLS policies.
+- No RLS: a customer-facing user would see all customers' rentals/payments.
+- No connection limit per role/database, so one user can use all 100
+  connections and block others (denial of service).
+- PUBLIC can connect by default.
+
+Potential vulnerability (example):
+Because of "trust", someone on the same machine can run
+  psql -U postgres -d dvdrental
+without any password and then run DROP TABLE payment CASCADE; or read all
+customers' emails and addresses.
+
+Improvements:
+1. Change pg_hba.conf from "trust" to "scram-sha-256" for all rules and
+   reload (SELECT pg_reload_conf();).
+2. Turn ssl on (and use "hostssl" rules) so connections are encrypted.
+3. Use normal roles with least privilege instead of superusers
+   (done in Task 2: rentaluser, group "rental", client roles).
+4. Enable RLS on rental and payment (done in Task 3).
+5. Set connection limits:  ALTER ROLE rentaluser CONNECTION LIMIT 5;
+6. Optionally remove default access:
+   REVOKE CONNECT ON DATABASE dvdrental FROM PUBLIC;
